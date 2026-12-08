@@ -96,6 +96,7 @@ add_library(clspv_passes OBJECT
   ${CMAKE_CURRENT_SOURCE_DIR}/SplatArgPass.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/SplatSelectCondition.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/StripFreezePass.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/SelectDynamicAllocaIndexPass.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/StructurizeGEPPass.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/Types.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/UBOTypeTransformPass.cpp

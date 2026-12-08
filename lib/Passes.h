@@ -63,6 +63,7 @@
 #include "SplatArgPass.h"
 #include "SplatSelectCondition.h"
 #include "StripFreezePass.h"
+#include "SelectDynamicAllocaIndexPass.h"
 #include "StructurizeGEPPass.h"
 #include "ThreeElementVectorLoweringPass.h"
 #include "UBOTypeTransformPass.h"

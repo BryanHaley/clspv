@@ -829,6 +829,7 @@ int RunPassPipeline(llvm::Module &M, llvm::raw_svector_ostream *binaryStream,
     // Run SimplifyPointerBitcastPass before ReplaceLLVMInstrinsicsPass to help
     // lower memcpy.
     pm.addPass(clspv::SimplifyPointerBitcastPass());
+    pm.addPass(clspv::SelectDynamicAllocaIndexPass());
     // Promote allocas whose pointer bitcasts / scalar element GEPs were
     // simplified into vector extractelement / insertelement operations.
     pm.addPass(llvm::createModuleToFunctionPassAdaptor(
@@ -987,7 +988,12 @@ int ParseOptions(const int argc, const char *const argv[]) {
   llvm::cl::ResetAllOptionOccurrences();
   llvm::cl::parseCommandLineOptions(LibraryOptions,
                                     llvm::ArrayRef(llvmArgv, llvmArgc));
-  llvm::cl::parseCommandLineOptions(LibraryOptions, llvm::ArrayRef(argv, argc));
+  // A bad option fails the build rather than exiting the host process.
+  if (!llvm::cl::parseCommandLineOptions(LibraryOptions,
+                                         llvm::ArrayRef(argv, argc), "",
+                                         &llvm::errs())) {
+    return -1;
+  }
 
   if (!clspv::Option::OpaquePointers()) {
     llvm::errs() << "transparent pointer is not supported anymore\n";
