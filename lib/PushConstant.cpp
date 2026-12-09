@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "ClusterProgramScopeVars.h"
 #include "PushConstant.h"
 
 #include "llvm/IR/Constants.h"
@@ -59,6 +60,10 @@ const char *GetPushConstantName(PushConstant pc) {
     return "printf_buffer_pointer";
   case PushConstant::NormalizedSamplerMask:
     return "normalized_sampler_mask";
+  case PushConstant::ProgramScopeVariablesPointer:
+    return "program_scope_variables_pointer";
+  case PushConstant::SVMArena:
+    return "svm_arena";
   }
   llvm_unreachable("Unknown PushConstant in GetPushConstantName");
   return "";
@@ -89,6 +94,10 @@ Type *GetPushConstantType(Module &M, PushConstant pc) {
     return IntegerType::get(C, 64);
   case PushConstant::NormalizedSamplerMask:
     return IntegerType::get(C, 64);
+  case PushConstant::ProgramScopeVariablesPointer:
+    return IntegerType::get(C, 64);
+  case PushConstant::SVMArena:
+    return FixedVectorType::get(IntegerType::get(C, 64), 4);
   default:
     break;
   }
@@ -137,14 +146,16 @@ Value *GetPushConstantPointer(BasicBlock *BB, PushConstant pc,
 }
 
 bool UsesGlobalPushConstants(Module &M) {
-  return ShouldDeclareGlobalOffsetPushConstant(M) ||
+  return ShouldDeclareSVMArenaPushConstant(M) ||
+         ShouldDeclareGlobalOffsetPushConstant(M) ||
          ShouldDeclareEnqueuedLocalSizePushConstant(M) ||
          ShouldDeclareGlobalSizePushConstant(M) ||
          ShouldDeclareRegionOffsetPushConstant(M) ||
          ShouldDeclareNumWorkgroupsPushConstant(M) ||
          ShouldDeclareRegionGroupOffsetPushConstant(M) ||
          ShouldDeclareModuleConstantsPointerPushConstant(M) ||
-         ShouldDeclarePrintfBufferPointerPushConstant(M);
+         ShouldDeclarePrintfBufferPointerPushConstant(M) ||
+         ShouldDeclareProgramScopeVariablesPointerPushConstant(M);
 }
 
 bool ShouldDeclareGlobalOffsetPushConstant(Module &M) {
@@ -155,6 +166,10 @@ bool ShouldDeclareGlobalOffsetPushConstant(Module &M) {
                 (M.getFunction("_Z13get_global_idj") != nullptr) ||
                 (M.getFunction("_Z20get_global_linear_idv") != nullptr);
   return isEnabled && isUsed;
+}
+
+bool ShouldDeclareSVMArenaPushConstant(Module &) {
+  return clspv::Option::SVMArena();
 }
 
 bool ShouldDeclareEnqueuedLocalSizePushConstant(Module &M) {
@@ -208,6 +223,15 @@ bool ShouldDeclareModuleConstantsPointerPushConstant(Module &M) {
   return isEnabled && moduleHasGlobals;
 }
 
+bool ShouldDeclareProgramScopeVariablesPointerPushConstant(Module &M) {
+  if (!clspv::Option::PhysicalStorageBuffers())
+    return false;
+  for (GlobalVariable &GV : M.globals())
+    if (IsProgramScopeVariable(GV))
+      return true;
+  return false;
+}
+
 bool ShouldDeclarePrintfBufferPointerPushConstant(Module &M) {
   bool isEnabled =
       clspv::Option::PrintfSupport() && clspv::Option::PhysicalStorageBuffers();
@@ -222,6 +246,9 @@ StructType *GlobalPushConstantsType(Module &M) {
     }
   }
   SmallVector<Type *, 8> types;
+  if (ShouldDeclareSVMArenaPushConstant(M)) {
+    types.push_back(GetPushConstantType(M, PushConstant::SVMArena));
+  }
   if (ShouldDeclareGlobalOffsetPushConstant(M)) {
     auto type = GetPushConstantType(M, PushConstant::GlobalOffset);
     types.push_back(type);
@@ -252,6 +279,11 @@ StructType *GlobalPushConstantsType(Module &M) {
   }
   if (ShouldDeclarePrintfBufferPointerPushConstant(M)) {
     auto type = GetPushConstantType(M, PushConstant::PrintfBufferPointer);
+    types.push_back(type);
+  }
+  if (ShouldDeclareProgramScopeVariablesPointerPushConstant(M)) {
+    auto type =
+        GetPushConstantType(M, PushConstant::ProgramScopeVariablesPointer);
     types.push_back(type);
   }
 

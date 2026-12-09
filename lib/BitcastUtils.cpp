@@ -199,7 +199,8 @@ Value *BuildFromElements(Type *dst_type, const ArrayRef<Value *> &src_elements,
       // Create a reusable cast to an integer type for this element.
       if (!ele_int_cast || cast<User>(ele_int_cast)->getOperand(0) != ele) {
         ele_int_cast =
-            builder.CreateBitCast(ele, IntegerType::get(context, ele_width));
+            builder.CreateBitOrPointerCast(ele,
+                                           IntegerType::get(context, ele_width));
       }
       tmp_value = ele_int_cast;
       // Some of the bits of this element were previously used, so shift the
@@ -243,7 +244,7 @@ Value *BuildFromElements(Type *dst_type, const ArrayRef<Value *> &src_elements,
     assert(bits <= dst_width);
     if (bits == dst_width && dst_type != dst->getType()) {
       // Finally, cast away from the working integer type if necessary.
-      dst = builder.CreateBitCast(dst, dst_type);
+      dst = builder.CreateBitOrPointerCast(dst, dst_type);
     }
   }
 
@@ -284,7 +285,8 @@ Value *ConvertValue(Value *src, Type *dst_type, IRBuilder<> &builder) {
     return BuildFromElements(dst_type, src_elements, &used_bits, &index,
                              builder);
   } else {
-    return builder.CreateBitCast(src, dst_type);
+    // a pointer and an integer of its size are physical addresses
+    return builder.CreateBitOrPointerCast(src, dst_type);
   }
 
   return nullptr;

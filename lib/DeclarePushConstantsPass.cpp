@@ -36,6 +36,10 @@ clspv::DeclarePushConstantsPass::run(Module &M, ModuleAnalysisManager &) {
 
   auto &C = M.getContext();
 
+  if (clspv::ShouldDeclareSVMArenaPushConstant(M)) {
+    PushConstants.emplace_back(clspv::PushConstant::SVMArena);
+  }
+
   if (clspv::ShouldDeclareGlobalOffsetPushConstant(M)) {
     PushConstants.emplace_back(clspv::PushConstant::GlobalOffset);
   }
@@ -66,6 +70,10 @@ clspv::DeclarePushConstantsPass::run(Module &M, ModuleAnalysisManager &) {
 
   if (clspv::ShouldDeclarePrintfBufferPointerPushConstant(M)) {
     PushConstants.push_back(clspv::PushConstant::PrintfBufferPointer);
+  }
+
+  if (clspv::ShouldDeclareProgramScopeVariablesPointerPushConstant(M)) {
+    PushConstants.push_back(clspv::PushConstant::ProgramScopeVariablesPointer);
   }
 
   if (PushConstants.size() > 0) {

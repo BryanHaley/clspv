@@ -93,7 +93,13 @@ private:
     }
   }
 
-  bool ContainsSizedType(QualType QT, uint32_t width) {
+  // |seen| holds the records already entered, as a physical pointer may lead
+  // back to its own struct
+  bool ContainsSizedType(QualType QT, uint32_t width,
+                         llvm::DenseSet<const Type *> *seen = nullptr) {
+    llvm::DenseSet<const Type *> local;
+    if (!seen)
+      seen = &local;
     auto canonical = QT.getCanonicalType();
     if (auto *BT = dyn_cast<BuiltinType>(canonical)) {
       switch (BT->getKind()) {
@@ -111,14 +117,16 @@ private:
         return false;
       }
     } else if (auto *PT = dyn_cast<PointerType>(canonical)) {
-      return ContainsSizedType(PT->getPointeeType(), width);
+      return ContainsSizedType(PT->getPointeeType(), width, seen);
     } else if (auto *AT = dyn_cast<ArrayType>(canonical)) {
-      return ContainsSizedType(AT->getElementType(), width);
+      return ContainsSizedType(AT->getElementType(), width, seen);
     } else if (auto *VT = dyn_cast<VectorType>(canonical)) {
-      return ContainsSizedType(VT->getElementType(), width);
+      return ContainsSizedType(VT->getElementType(), width, seen);
     } else if (auto *RT = dyn_cast<RecordType>(canonical)) {
+      if (!seen->insert(canonical.getTypePtr()).second)
+        return false;
       for (auto field_decl : RT->getDecl()->fields()) {
-        if (ContainsSizedType(field_decl->getType(), width))
+        if (ContainsSizedType(field_decl->getType(), width, seen))
           return true;
       }
     }
@@ -142,15 +150,21 @@ private:
     return false;
   }
 
-  bool ContainsArrayType(QualType QT) {
+  bool ContainsArrayType(QualType QT,
+                         llvm::DenseSet<const Type *> *seen = nullptr) {
+    llvm::DenseSet<const Type *> local;
+    if (!seen)
+      seen = &local;
     auto canonical = QT.getCanonicalType();
     if (auto *PT = dyn_cast<PointerType>(canonical)) {
-      return ContainsArrayType(PT->getPointeeType());
+      return ContainsArrayType(PT->getPointeeType(), seen);
     } else if (isa<ArrayType>(canonical)) {
       return true;
     } else if (auto *RT = dyn_cast<RecordType>(canonical)) {
+      if (!seen->insert(canonical.getTypePtr()).second)
+        return false;
       for (auto field_decl : RT->getDecl()->fields()) {
-        if (ContainsArrayType(field_decl->getType()))
+        if (ContainsArrayType(field_decl->getType(), seen))
           return true;
       }
     }
@@ -179,6 +193,9 @@ private:
     seen->erase(canonical.getTypePtr());
     return false;
   }
+
+  // recursive records whose fields are being checked
+  llvm::DenseSet<const TagDecl *> RecordsInCheck;
 
   bool IsSupportedType(QualType QT, SourceRange SR, bool IsKernelParameter) {
     auto *Ty = QT.getTypePtr();
@@ -227,24 +244,32 @@ private:
         return false;
       }
 
-      // Do not allow recursive struct definitions.
+      // Do not allow recursive struct definitions, except through physical
+      // pointers, which are plain addresses (a linked list's next).
       llvm::DenseSet<const Type *> seen;
       if (IsRecursiveType(canonicalType, &seen)) {
-        Instance.getDiagnostics().Report(
-            SR.getBegin(),
-            CustomDiagnosticsIDMap[CustomDiagnosticRecursiveStruct]);
-        return false;
+        if (!clspv::Option::PhysicalStorageBuffers()) {
+          Instance.getDiagnostics().Report(
+              SR.getBegin(),
+              CustomDiagnosticsIDMap[CustomDiagnosticRecursiveStruct]);
+          return false;
+        }
+        if (!RecordsInCheck.insert(RT->getDecl()->getCanonicalDecl()).second)
+          return true;
       }
 
       // To avoid infinite recursion, first verify that the record is not
       // recursive and then that its fields are supported.
+      bool supported = true;
       for (auto *field_decl : RT->getDecl()->fields()) {
         if (!IsSupportedType(field_decl->getType(), SR, IsKernelParameter)) {
-          return false;
+          supported = false;
+          break;
         }
       }
+      RecordsInCheck.erase(RT->getDecl()->getCanonicalDecl());
 
-      return true;
+      return supported;
     }
 
     if (auto *AT = llvm::dyn_cast<ArrayType>(canonicalType)) {
@@ -859,7 +884,9 @@ public:
               }
             }
 
-            if (is_opencl_kernel && type->isPointerType()) {
+            // physical pointers are addresses, which memory can hold
+            if (is_opencl_kernel && type->isPointerType() &&
+                !clspv::Option::PhysicalStorageBuffers()) {
               auto pointee_type = type->getPointeeType().getCanonicalType();
               if (ContainsPointerType(pointee_type)) {
                 Instance.getDiagnostics().Report(

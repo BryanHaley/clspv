@@ -259,7 +259,8 @@ clang::TargetInfo *PrepareTargetInfo(CompilerInstance &instance) {
   }
 
   // Enable/Disable CL3.0 feature macros for unsupported features
-  if (instance.getLangOpts().LangStd == clang::LangStandard::lang_opencl30) {
+  if (instance.getLangOpts().LangStd == clang::LangStandard::lang_opencl30 ||
+      instance.getLangOpts().LangStd == clang::LangStandard::lang_opencl31) {
 
     auto EnabledFeatureMacros = clspv::Option::EnabledFeatureMacros();
     bool has_float_atomics = false;
@@ -579,6 +580,8 @@ int SetCompilerInstanceOptions(
     instance.getPreprocessorOpts().addMacroDef("__OPENCL_VERSION__=200");
   } else if (standard == clang::LangStandard::lang_opencl30) {
     instance.getPreprocessorOpts().addMacroDef("__OPENCL_VERSION__=300");
+  } else if (standard == clang::LangStandard::lang_opencl31) {
+    instance.getPreprocessorOpts().addMacroDef("__OPENCL_VERSION__=310");
   } else {
     instance.getPreprocessorOpts().addMacroDef("__OPENCL_VERSION__=120");
   }
@@ -658,6 +661,7 @@ int RunPassPipeline(llvm::Module &M, llvm::raw_svector_ostream *binaryStream,
   // Run the following optimizations prior to the standard LLVM pass pipeline.
   pb.registerPipelineStartEPCallback([](llvm::ModulePassManager &pm,
                                         llvm::OptimizationLevel level) {
+    pm.addPass(clspv::WorkGroupCollectivesPass());
     pm.addPass(clspv::AnnotationToMetadataPass());
     pm.addPass(clspv::FunctionInternalizerPass());
     // Linking is complete before RunPassPipeline runs, so internalize
@@ -681,6 +685,7 @@ int RunPassPipeline(llvm::Module &M, llvm::raw_svector_ostream *binaryStream,
     // AutoPodArgsPass/DeclarePushConstantsPass/DefineOpenCLWorkItemBuiltinsPass.
     if (clspv::Option::PhysicalStorageBuffers()) {
       pm.addPass(clspv::PhysicalPointerArgsPass());
+      pm.addPass(clspv::PhysicalPointersInMemoryPass());
     }
 
     pm.addPass(clspv::AutoPodArgsPass());
@@ -861,6 +866,7 @@ int RunPassPipeline(llvm::Module &M, llvm::raw_svector_ostream *binaryStream,
     if (clspv::Option::ModuleConstantsInStorageBuffer()) {
       pm.addPass(clspv::ClusterModuleScopeConstantVars());
     }
+    pm.addPass(clspv::ClusterProgramScopeVars());
 
     pm.addPass(clspv::ShareModuleScopeVariablesPass());
     // Specialize images before assigning descriptors to disambiguate the
@@ -936,6 +942,7 @@ int RunPassPipeline(llvm::Module &M, llvm::raw_svector_ostream *binaryStream,
       pm.addPass(clspv::LongVectorLoweringPass());
     }
 
+    pm.addPass(clspv::PhysicalPointersLatePass());
     pm.addPass(clspv::SPIRVProducerPass(
         binaryStream, OutputFormat == OutputFormatC, &has_error, output_log));
   });

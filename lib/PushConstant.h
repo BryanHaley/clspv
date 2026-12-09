@@ -57,6 +57,14 @@ bool ShouldDeclareRegionGroupOffsetPushConstant(llvm::Module &);
 // Returns true if module-scope constants pointer is needed.
 bool ShouldDeclareModuleConstantsPointerPushConstant(llvm::Module &);
 
+// Returns true if the SVM arena push constant should be declared. It comes
+// first, at offset 0.
+bool ShouldDeclareSVMArenaPushConstant(llvm::Module &);
+
+// Returns true if the program-scope variables pointer push constant should be
+// declared.
+bool ShouldDeclareProgramScopeVariablesPointerPushConstant(llvm::Module &);
+
 // Returns true if printf buffer pointer is needed.
 bool ShouldDeclarePrintfBufferPointerPushConstant(llvm::Module &);
 

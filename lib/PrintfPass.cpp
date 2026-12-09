@@ -28,6 +28,8 @@ using namespace llvm;
 std::optional<std::string> clspv::PrintfPass::GetStringLiteral(Value *Val) {
   GlobalVariable *GlobalVal = nullptr;
   Instruction *ConstExprEquivInstr = nullptr;
+  // SPIR-V translators leave no-op casts around the string
+  Val = Val->stripPointerCasts();
   // If opaque pointers aren't enabled, the global may be hidden behind a
   // GEP constexpr
   if (auto *CE = dyn_cast<ConstantExpr>(Val)) {

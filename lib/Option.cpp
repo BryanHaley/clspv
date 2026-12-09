@@ -192,6 +192,13 @@ llvm::cl::opt<bool> pod_pushconstant(
     llvm::cl::desc("POD kernel arguments are in the push constant interface"),
     llvm::cl::init(false));
 
+static llvm::cl::opt<bool> svm_arena(
+    "svm-arena", llvm::cl::init(false),
+    llvm::cl::desc("Pointers are host addresses, and those in the SVM arena "
+                   "(host base, device base and size are the first push "
+                   "constant) are moved to its device address for memory "
+                   "accesses. Requires physical storage buffers."));
+
 llvm::cl::opt<bool> module_constants_in_storage_buffer(
     "module-constants-in-storage-buffer", llvm::cl::init(false),
     llvm::cl::desc(
@@ -577,6 +584,8 @@ bool HackConvertToFloat() { return hack_convert_to_float && !UnsafeMath(); }
 bool HackImage1dBufferBGRA() { return hack_image1d_buffer_bgra; }
 bool HackAtomicFlagBarrier() { return hack_atomic_flag_barrier; }
 bool HackPSBVolatileAsAtomic() { return hack_psb_volatile_as_atomic; }
+bool SVMArena() { return svm_arena && physical_storage_buffers; }
+
 bool ModuleConstantsInStorageBuffer() {
   return module_constants_in_storage_buffer;
 }

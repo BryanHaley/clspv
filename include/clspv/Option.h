@@ -109,6 +109,10 @@ bool HackPSBVolatileAsAtomic();
 // are given in the descriptor map file.
 bool ModuleConstantsInStorageBuffer();
 
+// Whether pointers in the SVM arena are moved between its host and device
+// addresses as they enter and leave memory accesses.
+bool SVMArena();
+
 // Returns true if POD kernel arguments should be passed in via uniform buffers.
 bool PodArgsInUniformBuffer();
 

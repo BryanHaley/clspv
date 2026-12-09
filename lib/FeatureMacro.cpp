@@ -21,10 +21,9 @@
 namespace clspv {
 
 FeatureMacro FeatureMacroLookup(const std::string &name) {
-  constexpr std::array<FeatureMacro, 9> NotSuppported{
+  constexpr std::array<FeatureMacro, 8> NotSuppported{
       FeatureMacro::__opencl_c_pipes,
       FeatureMacro::__opencl_c_device_enqueue,
-      FeatureMacro::__opencl_c_program_scope_global_variables,
       FeatureMacro::__opencl_c_ext_fp16_global_atomic_add,
       FeatureMacro::__opencl_c_ext_fp16_local_atomic_add,
       FeatureMacro::__opencl_c_ext_fp16_global_atomic_load_store,

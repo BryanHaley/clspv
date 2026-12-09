@@ -30,6 +30,8 @@ enum class PushConstant : int {
   ModuleConstantsPointer,
   PrintfBufferPointer,
   NormalizedSamplerMask,
+  ProgramScopeVariablesPointer,
+  SVMArena,
 };
 
 enum class ImageMetadata : int {

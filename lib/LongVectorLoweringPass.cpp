@@ -269,6 +269,10 @@ Function *getBIFVersion(Function &Builtin, bool Scalar) {
   case clspv::Builtins::kMix:
   case clspv::Builtins::kNativeExp:
   case clspv::Builtins::kPopcount:
+  case clspv::Builtins::kBitfieldInsert:
+  case clspv::Builtins::kBitfieldExtractSigned:
+  case clspv::Builtins::kBitfieldExtractUnsigned:
+  case clspv::Builtins::kBitReverse:
   case clspv::Builtins::kPow:
   case clspv::Builtins::kPowr:
   case clspv::Builtins::kRadians:

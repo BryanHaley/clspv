@@ -123,11 +123,16 @@ bool clspv::ReplaceLLVMIntrinsicsPass::runOnFunction(Function &F) {
   // SPV_KHR_expect_assume extension. Vulkan doesn't support that, so remove
   // assume declaration.
   case Intrinsic::assume:
+  // Annotations, which SPIR-V translators produce from decorations
+  case Intrinsic::var_annotation:
   // SPIR-V OpLifetimeStart and OpLifetimeEnd require Kernel capability.
   // Vulkan doesn't support that, so remove all lifteime bounds declarations.
   case Intrinsic::lifetime_start:
   case Intrinsic::lifetime_end:
     return removeIntrinsicDeclaration(F);
+  case Intrinsic::ptr_annotation:
+    return replaceCallsWithValue(
+        F, [](CallInst *call) { return call->getArgOperand(0); });
   case Intrinsic::vector_reduce_add:
     return replaceVectorReduce(F, llvm::Instruction::BinaryOps::Add, false);
   case Intrinsic::vector_reduce_and:

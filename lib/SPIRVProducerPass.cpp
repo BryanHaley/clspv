@@ -59,6 +59,8 @@
 #include "clspv/spirv_glsl.hpp"
 #include "clspv/spirv_reflection.hpp"
 
+#include "ClusterProgramScopeVars.h"
+
 #include "ArgKind.h"
 #include "Builtins.h"
 #include "ComputeStructuredOrder.h"
@@ -194,6 +196,14 @@ private:
 typedef SmallVector<SPIRVOperand, 4> SPIRVOperandVec;
 
 namespace {
+
+// With physical storage buffers a pointer held in a struct or array is an
+// address, which loads and stores already treat as a 64-bit integer.
+Type *PhysicalMemberType(Type *Ty) {
+  if (Ty->isPointerTy() && clspv::Option::PhysicalStorageBuffers())
+    return Type::getInt64Ty(Ty->getContext());
+  return Ty;
+}
 
 SPIRVOperandVec &operator<<(SPIRVOperandVec &list, const SPIRVID &v) {
   list.emplace_back(NUMBERID, v.get());
@@ -2019,6 +2029,8 @@ SPIRVID SPIRVProducerPassImpl::getSPIRVPointerType(Type *PtrTy, Type *DataTy) {
   if (!PtrTy->isPointerTy()) {
     return getSPIRVType(PtrTy);
   }
+  if (DataTy)
+    DataTy = PhysicalMemberType(DataTy);
 
   const auto aspace = PtrTy->getPointerAddressSpace();
   auto canonical_aspace = aspace;
@@ -2369,7 +2381,7 @@ SPIRVID SPIRVProducerPassImpl::getSPIRVType(Type *Ty, bool needs_layout) {
     SPIRVOperandVec Ops;
 
     for (auto *EleTy : STy->elements()) {
-      Ops << getSPIRVType(EleTy, needs_layout);
+      Ops << getSPIRVType(PhysicalMemberType(EleTy), needs_layout);
     }
 
     RID = addSPIRVInst<kTypes>(spv::OpTypeStruct, Ops);
@@ -2465,7 +2477,7 @@ SPIRVID SPIRVProducerPassImpl::getSPIRVType(Type *Ty, bool needs_layout) {
       // OpTypeRuntimeArray
       // Ops[0] = Element Type ID
       SPIRVOperandVec Ops;
-      Ops << getSPIRVType(EleTy, needs_layout);
+      Ops << getSPIRVType(PhysicalMemberType(EleTy), needs_layout);
 
       RID = addSPIRVInst<kTypes>(spv::OpTypeRuntimeArray, Ops);
 
@@ -4437,6 +4449,10 @@ SPIRVProducerPassImpl::GenerateImageInstruction(CallInst *Call,
   case Builtins::kReadImageui: {
     // read_image is converted to OpSampledImage and OpImageSampleExplicitLod.
     // Additionally, OpTypeSampledImage is generated.
+    // A depth image reads one float: read a vector and take its first one.
+    const bool depth = !Call->getType()->isVectorTy();
+    Type *ReadTy =
+        depth ? FixedVectorType::get(Call->getType(), 4) : Call->getType();
     const auto &pi = FuncInfo.getParameter(1);
     if (pi.isSampler()) {
       //
@@ -4476,7 +4492,7 @@ SPIRVProducerPassImpl::GenerateImageInstruction(CallInst *Call,
       if (is_int_image) {
         result_type = v4int32ID;
       } else {
-        result_type = getSPIRVType(Call->getType());
+        result_type = getSPIRVType(ReadTy);
       }
 
       uint32_t mask = spv::ImageOperandsLodMask |
@@ -4513,7 +4529,7 @@ SPIRVProducerPassImpl::GenerateImageInstruction(CallInst *Call,
       if (is_int_image) {
         result_type = v4int32ID;
       } else {
-        result_type = getSPIRVType(Call->getType());
+        result_type = getSPIRVType(ReadTy);
       }
 
       Ops << result_type << Image << CoordinateID;
@@ -4557,7 +4573,7 @@ SPIRVProducerPassImpl::GenerateImageInstruction(CallInst *Call,
       if (is_int_image) {
         result_type = v4int32ID;
       } else {
-        result_type = getSPIRVType(Call->getType());
+        result_type = getSPIRVType(ReadTy);
       }
       Ops << result_type << Image << CoordinateID;
       if (ImageDimensionality(image_ty) != spv::DimBuffer) {
@@ -4574,6 +4590,11 @@ SPIRVProducerPassImpl::GenerateImageInstruction(CallInst *Call,
         Ops << Call->getType() << RID;
         RID = addSPIRVInst(spv::OpBitcast, Ops);
       }
+    }
+    if (depth) {
+      SPIRVOperandVec Ops;
+      Ops << Call->getType() << RID << 0;
+      RID = addSPIRVInst(spv::OpCompositeExtract, Ops);
     }
     break;
   }
@@ -4771,6 +4792,101 @@ SPIRVProducerPassImpl::GenerateSubgroupInstruction(
 
     return addSPIRVInst(spv::OpLoad, Ops);
   };
+
+  // cl_khr_subgroup_non_uniform_arithmetic, _clustered_reduce and
+  // _shuffle_relative: the operation is in the name, as in
+  // sub_group_non_uniform_scan_inclusive_logical_or
+  switch (FuncInfo.getType()) {
+  case Builtins::kSubGroupShuffleUp:
+  case Builtins::kSubGroupShuffleDown: {
+    addCapability(spv::CapabilityGroupNonUniformShuffleRelative);
+    SPIRVOperandVec Ops;
+    Ops << Call->getType() << getSPIRVInt32Constant(spv::ScopeSubgroup)
+        << Call->getArgOperand(0) << Call->getArgOperand(1);
+    return addSPIRVInst(FuncInfo.getType() == Builtins::kSubGroupShuffleUp
+                            ? spv::OpGroupNonUniformShuffleUp
+                            : spv::OpGroupNonUniformShuffleDown,
+                        Ops);
+  }
+  case Builtins::kSubGroupNonUniformArithmetic:
+  case Builtins::kSubGroupClusteredReduce: {
+    StringRef name = FuncInfo.getName();
+    spv::GroupOperation group_op = spv::GroupOperationClusteredReduce;
+    if (FuncInfo.getType() == Builtins::kSubGroupClusteredReduce) {
+      addCapability(spv::CapabilityGroupNonUniformClustered);
+      name = name.drop_front(strlen("sub_group_clustered_reduce_"));
+    } else {
+      name = name.drop_front(strlen("sub_group_non_uniform_"));
+      if (name.consume_front("reduce_")) {
+        group_op = spv::GroupOperationReduce;
+      } else if (name.consume_front("scan_inclusive_")) {
+        group_op = spv::GroupOperationInclusiveScan;
+      } else {
+        name.consume_front("scan_exclusive_");
+        group_op = spv::GroupOperationExclusiveScan;
+      }
+    }
+    addCapability(spv::CapabilityGroupNonUniformArithmetic);
+    auto &param = FuncInfo.getParameter(0);
+    bool is_float = param.type_id != Type::IntegerTyID;
+    bool logical = name.consume_front("logical_");
+    spv::Op arith_op = spv::OpNop;
+    if (logical) {
+      arith_op = StringSwitch<spv::Op>(name)
+                     .Case("and", spv::OpGroupNonUniformLogicalAnd)
+                     .Case("or", spv::OpGroupNonUniformLogicalOr)
+                     .Default(spv::OpGroupNonUniformLogicalXor);
+    } else if (name == "add") {
+      arith_op = is_float ? spv::OpGroupNonUniformFAdd
+                          : spv::OpGroupNonUniformIAdd;
+    } else if (name == "mul") {
+      arith_op = is_float ? spv::OpGroupNonUniformFMul
+                          : spv::OpGroupNonUniformIMul;
+    } else if (name == "min") {
+      arith_op = is_float          ? spv::OpGroupNonUniformFMin
+                 : param.is_signed ? spv::OpGroupNonUniformSMin
+                                   : spv::OpGroupNonUniformUMin;
+    } else if (name == "max") {
+      arith_op = is_float          ? spv::OpGroupNonUniformFMax
+                 : param.is_signed ? spv::OpGroupNonUniformSMax
+                                   : spv::OpGroupNonUniformUMax;
+    } else {
+      arith_op = StringSwitch<spv::Op>(name)
+                     .Case("and", spv::OpGroupNonUniformBitwiseAnd)
+                     .Case("or", spv::OpGroupNonUniformBitwiseOr)
+                     .Default(spv::OpGroupNonUniformBitwiseXor);
+    }
+
+    auto *BoolTy = Type::getInt1Ty(module->getContext());
+    Value *arg = Call->getArgOperand(0);
+    SPIRVOperandVec Ops;
+    SPIRVID value;
+    if (logical) {
+      // OpenCL's int predicate is SPIR-V's bool
+      Ops << getSPIRVType(BoolTy) << arg << ConstantInt::get(arg->getType(), 0);
+      value = addSPIRVInst(spv::OpINotEqual, Ops);
+      Ops.clear();
+      Ops << getSPIRVType(BoolTy);
+    } else {
+      value = getSPIRVValue(arg);
+      Ops << Call->getType();
+    }
+    Ops << getSPIRVInt32Constant(spv::ScopeSubgroup) << (uint32_t)group_op << value;
+    if (group_op == spv::GroupOperationClusteredReduce) {
+      Ops << Call->getArgOperand(1);
+    }
+    SPIRVID RID = addSPIRVInst(arith_op, Ops);
+    if (logical) {
+      Ops.clear();
+      Ops << Call->getType() << RID << ConstantInt::get(Call->getType(), 1)
+          << ConstantInt::get(Call->getType(), 0);
+      RID = addSPIRVInst(spv::OpSelect, Ops);
+    }
+    return RID;
+  }
+  default:
+    break;
+  }
 
   spv::Op op = spv::OpNop;
   switch (FuncInfo.getType()) {
@@ -5703,6 +5819,24 @@ SPIRVID SPIRVProducerPassImpl::GenerateInstructionFromCall(CallInst *Call) {
   }
   case Builtins::kPopcount: {
     return GeneratePopcount(Call->getType(), Call->getOperand(0), Context);
+  }
+  // cl_khr_extended_bit_ops
+  case Builtins::kBitfieldInsert:
+  case Builtins::kBitfieldExtractSigned:
+  case Builtins::kBitfieldExtractUnsigned:
+  case Builtins::kBitReverse: {
+    SPIRVOperandVec Ops;
+    Ops << Call->getType();
+    for (Use &use : Call->args())
+      Ops << use.get();
+    spv::Op op = func_type == Builtins::kBitfieldInsert ? spv::OpBitFieldInsert
+                 : func_type == Builtins::kBitfieldExtractSigned
+                     ? spv::OpBitFieldSExtract
+                 : func_type == Builtins::kBitfieldExtractUnsigned
+                     ? spv::OpBitFieldUExtract
+                     : spv::OpBitReverse;
+    RID = addSPIRVInst(op, Ops);
+    break;
   }
   case Builtins::kShuffle: {
     auto Src = Call->getOperand(0);
@@ -7743,6 +7877,9 @@ void SPIRVProducerPassImpl::WriteSPIRVBinary(
     case spv::OpConvertUToPtr:
     case spv::OpBitcast:
     case spv::OpBitReverse:
+    case spv::OpBitFieldInsert:
+    case spv::OpBitFieldSExtract:
+    case spv::OpBitFieldUExtract:
     case spv::OpFNegate:
     case spv::OpIAdd:
     case spv::OpIAddCarry:
@@ -7876,6 +8013,16 @@ void SPIRVProducerPassImpl::WriteSPIRVBinary(
     case spv::OpGroupNonUniformFMax:
     case spv::OpGroupNonUniformShuffle:
     case spv::OpGroupNonUniformShuffleXor:
+    case spv::OpGroupNonUniformShuffleUp:
+    case spv::OpGroupNonUniformShuffleDown:
+    case spv::OpGroupNonUniformIMul:
+    case spv::OpGroupNonUniformFMul:
+    case spv::OpGroupNonUniformBitwiseAnd:
+    case spv::OpGroupNonUniformBitwiseOr:
+    case spv::OpGroupNonUniformBitwiseXor:
+    case spv::OpGroupNonUniformLogicalAnd:
+    case spv::OpGroupNonUniformLogicalOr:
+    case spv::OpGroupNonUniformLogicalXor:
     case spv::OpGroupNonUniformRotateKHR: {
       WriteWordCountAndOpcode(Inst);
       WriteOperand(Ops[0]);
@@ -8369,6 +8516,60 @@ void SPIRVProducerPassImpl::GeneratePushConstantReflection() {
           pc == PushConstant::ImageMetadata ||
           pc == PushConstant::ModuleConstantsPointer)
         continue;
+
+      // MooCL's own: where the SVM arena's host base, device base and size go
+      if (pc == PushConstant::SVMArena) {
+        constexpr uint32_t kSVMArenaPushConstant = 1000;
+        SPIRVOperandVec Ops;
+        Ops << getSPIRVType(Type::getVoidTy(module->getContext()))
+            << getReflectionImport() << kSVMArenaPushConstant
+            << getSPIRVInt32Constant(
+                   GetExplicitLayoutStructMemberOffset(STy, i, DL))
+            << getSPIRVInt32Constant(32);
+        addSPIRVInst(spv::OpExtInst, Ops);
+        continue;
+      }
+
+      if (pc == PushConstant::ProgramScopeVariablesPointer) {
+        // the buffer's initial bytes, then where its pointers go
+        auto *VarsMD =
+            module->getNamedMetadata(ProgramScopeVariablesMetadataName());
+        // Size is the whole buffer's, which may be more than Data
+        StringRef hex;
+        uint64_t vars_size = 0;
+        if (VarsMD && VarsMD->getNumOperands()) {
+          hex = cast<MDString>(VarsMD->getOperand(0)->getOperand(0))
+                    ->getString();
+          vars_size = mdconst::extract<ConstantInt>(
+                          VarsMD->getOperand(0)->getOperand(1))
+                          ->getZExtValue();
+        }
+        auto data_id = addSPIRVInst<kDebug>(spv::OpString, hex.str().c_str());
+        SPIRVOperandVec Ops;
+        Ops << getSPIRVType(Type::getVoidTy(module->getContext()))
+            << getReflectionImport()
+            << reflection::ExtInstProgramScopeVariablePointerPushConstant
+            << getSPIRVInt32Constant(
+                   GetExplicitLayoutStructMemberOffset(STy, i, DL))
+            << getSPIRVInt32Constant(vars_size) << data_id;
+        addSPIRVInst(spv::OpExtInst, Ops);
+        for (unsigned r = 1; VarsMD && r < VarsMD->getNumOperands(); r++) {
+          auto *Reloc = VarsMD->getOperand(r);
+          Ops.clear();
+          Ops << getSPIRVType(Type::getVoidTy(module->getContext()))
+              << getReflectionImport()
+              << reflection::ExtInstProgramScopeVariablePointerRelocation
+              << getSPIRVInt32Constant(
+                     mdconst::extract<ConstantInt>(Reloc->getOperand(0))
+                         ->getZExtValue())
+              << getSPIRVInt32Constant(
+                     mdconst::extract<ConstantInt>(Reloc->getOperand(1))
+                         ->getZExtValue())
+              << getSPIRVInt32Constant(8);
+          addSPIRVInst(spv::OpExtInst, Ops);
+        }
+        continue;
+      }
 
       auto memberType = STy->getElementType(i);
       auto offset = GetExplicitLayoutStructMemberOffset(STy, i, DL);

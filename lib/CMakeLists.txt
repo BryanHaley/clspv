@@ -41,6 +41,8 @@ add_library(clspv_passes OBJECT
   ${CMAKE_CURRENT_SOURCE_DIR}/CallGraphOrderedFunctions.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/ClusterPodKernelArgumentsPass.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/ClusterConstants.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/ClusterProgramScopeVars.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/WorkGroupCollectivesPass.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/ComputeStructuredOrder.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/ConstantEmitter.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/Constants.cpp

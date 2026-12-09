@@ -20,6 +20,8 @@
 #include "AnnotationToMetadataPass.h"
 #include "AutoPodArgsPass.h"
 #include "ClusterConstants.h"
+#include "ClusterProgramScopeVars.h"
+#include "WorkGroupCollectivesPass.h"
 #include "ClusterPodKernelArgumentsPass.h"
 #include "DeclarePushConstantsPass.h"
 #include "DefineOpenCLWorkItemBuiltinsPass.h"
